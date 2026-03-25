@@ -1,0 +1,753 @@
+// ==================== components/assets/AssetTable.jsx ====================
+// filepath: components/assets/AssetTable.jsx
+'use client';
+
+import { useState } from 'react';
+import { useAssets } from '@/hooks/useAssets';
+import AssetForm from './AssetForm';
+import AssetDeleteConfirm from './AssetDeleteConfirm';
+import ScanResultCard from '@/components/scans/ScanResultCard';
+import Button from '@/components/ui/Button';
+import Badge from '@/components/ui/Badge';
+
+export default function AssetTable() {
+  const { assets, isLoading, error } = useAssets();
+  const [editing, setEditing] = useState(null);   // null | 'new' | asset-object
+  const [deleting, setDeleting] = useState(null); // null | asset-object
+  const [scanning, setScanning] = useState(null); // null | { assetId, scanId }
+
+  if (isLoading) return <div className="text-gray-400 text-sm">Loading assets…</div>;
+  if (error)     return <div className="text-red-400 text-sm">Failed to load assets.</div>;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-100">Scan Targets</h2>
+        <Button size="sm" onClick={() => setEditing('new')}>+ Add Asset</Button>
+      </div>
+
+      {assets.length === 0 ? (
+        <div className="text-gray-400 text-sm border border-gray-800 rounded-lg p-8 text-center">
+          No assets yet.{' '}
+          <button className="text-blue-400 underline" onClick={() => setEditing('new')}>
+            Add your first target.
+          </button>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-gray-800">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-900 text-gray-400 text-left">
+                <Th>Name</Th>
+                <Th>Target</Th>
+                <Th>Port Range</Th>
+                <Th>Tags</Th>
+                <Th>Added</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {assets.map((asset) => (
+                <tr
+                  key={asset.id}
+                  className="border-t border-gray-800 hover:bg-gray-900/50 transition-colors"
+                >
+                  <td className="px-4 py-3 font-medium text-gray-100">{asset.name}</td>
+                  <td className="px-4 py-3 font-mono text-blue-300">{asset.target}</td>
+                  <td className="px-4 py-3 text-gray-300">{asset.portRange || '1-1024'}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1">
+                      {(asset.tags || []).map((t) => (
+                        <Badge key={t} variant="default">{t}</Badge>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-gray-500">
+                    {new Date(asset.createdAt).toLocaleDateString()}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2 justify-end">
+                      <button
+                        className="text-xs text-green-400 hover:text-green-300"
+                        onClick={() => triggerScan(asset, setScanning)}
+                      >
+                        ▶ Scan
+                      </button>
+                      <button
+                        className="text-xs text-blue-400 hover:text-blue-300"
+                        onClick={() => setEditing(asset)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className="text-xs text-red-400 hover:text-red-300"
+                        onClick={() => setDeleting(asset)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {editing && (
+        <AssetForm
+          asset={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      {deleting && (
+        <AssetDeleteConfirm asset={deleting} onClose={() => setDeleting(null)} />
+      )}
+
+      {scanning && (
+        <ScanResultCard
+          assetId={scanning.assetId}
+          scanId={scanning.scanId}
+          onClose={() => setScanning(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+async function triggerScan(asset, setScanning) {
+  try {
+    const res = await fetch('/api/scans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetId: asset.id, portRange: asset.portRange }),
+    });
+    const data = await res.json();
+    if (res.ok) setScanning({ assetId: asset.id, scanId: data.scanId });
+    else alert(data.error || 'Failed to start scan');
+  } catch {
+    alert('Network error starting scan');
+  }
+}
+
+function Th({ children }) {
+  return <th className="px-4 py-2 text-xs font-medium uppercase tracking-wide">{children}</th>;
+}
+
+
+// ==================== components/assets/AssetForm.jsx ====================
+// filepath: components/assets/AssetForm.jsx
+'use client';
+
+import { useState } from 'react';
+import { useAssets } from '@/hooks/useAssets';
+import { assetSchema } from '@/lib/validation/assetSchema';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+import Modal from '@/components/ui/Modal';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+export default function AssetForm({ asset, onClose }) {
+  const { createAsset, updateAsset } = useAssets();
+  const isEdit = !!asset;
+
+  const [fields, setFields] = useState({
+    name:      asset?.name      || '',
+    target:    asset?.target    || '',
+    portRange: asset?.portRange || '',
+    tags:      (asset?.tags || []).join(', '),
+  });
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const isDirty =
+    fields.name      !== (asset?.name      || '') ||
+    fields.target    !== (asset?.target    || '') ||
+    fields.portRange !== (asset?.portRange || '');
+
+  useUnsavedChanges(isDirty);
+
+  const handle = (e) => setFields((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  async function submit(e) {
+    e.preventDefault();
+    const payload = {
+      name:      fields.name,
+      target:    fields.target,
+      portRange: fields.portRange || undefined,
+      tags:      fields.tags.split(',').map((t) => t.trim()).filter(Boolean),
+    };
+
+    const result = assetSchema.safeParse(payload);
+    if (!result.success) {
+      const errs = {};
+      for (const issue of result.error.issues) errs[issue.path[0]] = issue.message;
+      setErrors(errs);
+      return;
+    }
+
+    setErrors({});
+    setLoading(true);
+    try {
+      if (isEdit) await updateAsset(asset.id, result.data);
+      else await createAsset(result.data);
+      onClose();
+    } catch (err) {
+      setErrors({ form: err?.error || 'Save failed' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={isEdit ? 'Edit Asset' : 'Add Asset'}>
+      <form onSubmit={submit} className="space-y-4">
+        {errors.form && (
+          <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-3 py-2 rounded">
+            {errors.form}
+          </div>
+        )}
+        <Input label="Name" name="name" value={fields.name} onChange={handle} error={errors.name} placeholder="Web Server" />
+        <Input
+          label="Target (IP, CIDR, or hostname)"
+          name="target"
+          value={fields.target}
+          onChange={handle}
+          error={errors.target}
+          placeholder="192.168.1.10 or 192.168.1.0/24 or server.corp.local"
+          className="font-mono"
+        />
+        <Input
+          label="Port Range (optional)"
+          name="portRange"
+          value={fields.portRange}
+          onChange={handle}
+          error={errors.portRange}
+          placeholder="1-1024 or 80,443,8080"
+          className="font-mono"
+        />
+        <Input
+          label="Tags (comma-separated, optional)"
+          name="tags"
+          value={fields.tags}
+          onChange={handle}
+          placeholder="servers, dmz, web"
+        />
+        <div className="flex justify-end gap-3 pt-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={loading}>{isEdit ? 'Save Changes' : 'Add Asset'}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+
+// ==================== components/assets/AssetDeleteConfirm.jsx ====================
+// filepath: components/assets/AssetDeleteConfirm.jsx
+'use client';
+
+import { useState } from 'react';
+import { useAssets } from '@/hooks/useAssets';
+import Modal from '@/components/ui/Modal';
+import Button from '@/components/ui/Button';
+
+export default function AssetDeleteConfirm({ asset, onClose }) {
+  const { deleteAsset } = useAssets();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function confirm() {
+    setLoading(true);
+    try {
+      await deleteAsset(asset.id);
+      onClose();
+    } catch {
+      setError('Delete failed');
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="Delete Asset">
+      <p className="text-gray-300 text-sm mb-4">
+        Are you sure you want to delete <span className="font-semibold text-gray-100">{asset.name}</span>?
+        This does not delete historical scan data.
+      </p>
+      {error && <p className="text-red-400 text-sm mb-3">{error}</p>}
+      <div className="flex justify-end gap-3">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="danger" loading={loading} onClick={confirm}>Delete</Button>
+      </div>
+    </Modal>
+  );
+}
+
+
+// ==================== components/schedule/ScheduleTable.jsx ====================
+// filepath: components/schedule/ScheduleTable.jsx
+'use client';
+
+import { useState } from 'react';
+import useSWR from 'swr';
+import ScheduleForm from './ScheduleForm';
+import Button from '@/components/ui/Button';
+import Badge from '@/components/ui/Badge';
+
+const fetcher = (u) => fetch(u).then((r) => r.json());
+
+export default function ScheduleTable() {
+  const { data: schedules = [], isLoading, mutate } = useSWR('/api/schedules', fetcher);
+  const [editing, setEditing] = useState(null);
+
+  async function toggleEnabled(s) {
+    await fetch(`/api/schedules/${s.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !s.enabled }),
+    });
+    mutate();
+  }
+
+  async function deleteSchedule(id) {
+    if (!confirm('Delete this schedule?')) return;
+    await fetch(`/api/schedules/${id}`, { method: 'DELETE' });
+    mutate();
+  }
+
+  if (isLoading) return <div className="text-gray-400 text-sm">Loading schedules…</div>;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-100">Scan Schedules</h2>
+        <Button size="sm" onClick={() => setEditing('new')}>+ New Schedule</Button>
+      </div>
+
+      {schedules.length === 0 ? (
+        <div className="text-gray-400 text-sm border border-gray-800 rounded-lg p-8 text-center">
+          No schedules.{' '}
+          <button className="text-blue-400 underline" onClick={() => setEditing('new')}>
+            Create one.
+          </button>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-gray-800">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-900 text-gray-400 text-left">
+                {['Name', 'Assets', 'Schedule', 'Port Range', 'Status', ''].map((h) => (
+                  <th key={h} className="px-4 py-2 text-xs font-medium uppercase tracking-wide">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {schedules.map((s) => (
+                <tr key={s.id} className="border-t border-gray-800 hover:bg-gray-900/50">
+                  <td className="px-4 py-3 font-medium text-gray-100">{s.name}</td>
+                  <td className="px-4 py-3 text-gray-400">{s.assetIds?.length || 0} asset(s)</td>
+                  <td className="px-4 py-3 font-mono text-blue-300 text-xs">{s.cronExpression}</td>
+                  <td className="px-4 py-3 text-gray-300">{s.portRange || '1-1024'}</td>
+                  <td className="px-4 py-3">
+                    <Badge variant={s.enabled ? 'success' : 'default'}>
+                      {s.enabled ? 'Active' : 'Paused'}
+                    </Badge>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2 justify-end">
+                      <button className="text-xs text-yellow-400 hover:text-yellow-300" onClick={() => toggleEnabled(s)}>
+                        {s.enabled ? 'Pause' : 'Enable'}
+                      </button>
+                      <button className="text-xs text-blue-400 hover:text-blue-300" onClick={() => setEditing(s)}>Edit</button>
+                      <button className="text-xs text-red-400 hover:text-red-300" onClick={() => deleteSchedule(s.id)}>Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {editing && (
+        <ScheduleForm
+          schedule={editing === 'new' ? null : editing}
+          onClose={() => { setEditing(null); mutate(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+
+// ==================== components/schedule/ScheduleForm.jsx ====================
+// filepath: components/schedule/ScheduleForm.jsx
+'use client';
+
+import { useState } from 'react';
+import { scheduleSchema } from '@/lib/validation/scheduleSchema';
+import { parseExpression } from 'cron-parser';
+import AssetSelector from './AssetSelector';
+import Modal from '@/components/ui/Modal';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+const PRESETS = [
+  { label: 'Every hour',     cron: '0 * * * *'   },
+  { label: 'Daily at 2am',   cron: '0 2 * * *'   },
+  { label: 'Weekly (Mon 3am)',cron: '0 3 * * 1'   },
+  { label: 'Monthly (1st)',   cron: '0 0 1 * *'   },
+];
+
+function cronPreview(expr) {
+  try {
+    const interval = parseExpression(expr);
+    const next = interval.next().toDate();
+    return `Next run: ${next.toLocaleString()}`;
+  } catch {
+    return null;
+  }
+}
+
+export default function ScheduleForm({ schedule, onClose }) {
+  const isEdit = !!schedule;
+  const [fields, setFields] = useState({
+    name:           schedule?.name           || '',
+    cronExpression: schedule?.cronExpression || '0 2 * * *',
+    portRange:      schedule?.portRange      || '',
+    assetIds:       schedule?.assetIds       || [],
+    enabled:        schedule?.enabled        ?? true,
+  });
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const handle = (e) => setFields((f) => ({ ...f, [e.target.name]: e.target.value }));
+  const preview = cronPreview(fields.cronExpression);
+
+  async function submit(e) {
+    e.preventDefault();
+    const result = scheduleSchema.safeParse({
+      ...fields,
+      portRange: fields.portRange || undefined,
+    });
+    if (!result.success) {
+      const errs = {};
+      for (const i of result.error.issues) errs[i.path[0]] = i.message;
+      setErrors(errs);
+      return;
+    }
+    setErrors({});
+    setLoading(true);
+    try {
+      const url = isEdit ? `/api/schedules/${schedule.id}` : '/api/schedules';
+      const method = isEdit ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result.data),
+      });
+      if (!res.ok) throw await res.json();
+      onClose();
+    } catch (err) {
+      setErrors({ form: err?.error || 'Save failed' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={isEdit ? 'Edit Schedule' : 'New Schedule'}>
+      <form onSubmit={submit} className="space-y-4">
+        {errors.form && (
+          <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-3 py-2 rounded">{errors.form}</div>
+        )}
+        <Input label="Schedule Name" name="name" value={fields.name} onChange={handle} error={errors.name} />
+
+        <div>
+          <label className="block text-xs font-medium text-gray-400 mb-1">Cron Expression</label>
+          <div className="flex gap-2 mb-2 flex-wrap">
+            {PRESETS.map((p) => (
+              <button
+                key={p.cron}
+                type="button"
+                onClick={() => setFields((f) => ({ ...f, cronExpression: p.cron }))}
+                className="text-xs px-2 py-1 rounded bg-gray-800 border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-blue-300"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <input
+            name="cronExpression"
+            value={fields.cronExpression}
+            onChange={handle}
+            className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm font-mono text-gray-100 focus:outline-none focus:border-blue-500"
+          />
+          {errors.cronExpression && <p className="text-red-400 text-xs mt-1">{errors.cronExpression}</p>}
+          {preview && !errors.cronExpression && (
+            <p className="text-green-400 text-xs mt-1">{preview}</p>
+          )}
+        </div>
+
+        <Input
+          label="Port Range (optional)"
+          name="portRange"
+          value={fields.portRange}
+          onChange={handle}
+          error={errors.portRange}
+          placeholder="1-1024"
+          className="font-mono"
+        />
+
+        <div>
+          <label className="block text-xs font-medium text-gray-400 mb-2">Assets</label>
+          <AssetSelector selected={fields.assetIds} onChange={(ids) => setFields((f) => ({ ...f, assetIds: ids }))} />
+          {errors.assetIds && <p className="text-red-400 text-xs mt-1">{errors.assetIds}</p>}
+        </div>
+
+        <div className="flex justify-end gap-3 pt-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={loading}>{isEdit ? 'Save' : 'Create Schedule'}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+
+// ==================== components/schedule/AssetSelector.jsx ====================
+// filepath: components/schedule/AssetSelector.jsx
+'use client';
+
+import { useAssets } from '@/hooks/useAssets';
+
+export default function AssetSelector({ selected, onChange }) {
+  const { assets, isLoading } = useAssets();
+
+  function toggle(id) {
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  }
+
+  if (isLoading) return <p className="text-sm text-gray-400">Loading assets…</p>;
+  if (!assets.length) return <p className="text-sm text-gray-400">No assets defined yet.</p>;
+
+  return (
+    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+      {assets.map((a) => {
+        const checked = selected.includes(a.id);
+        return (
+          <label key={a.id} className="flex items-center gap-3 p-2 rounded hover:bg-gray-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => toggle(a.id)}
+              className="accent-blue-500 w-4 h-4"
+            />
+            <span className="text-sm text-gray-200 font-medium">{a.name}</span>
+            <span className="text-xs text-blue-300 font-mono ml-auto">{a.target}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+
+// ==================== components/scans/ScanResultCard.jsx ====================
+// filepath: components/scans/ScanResultCard.jsx
+'use client';
+
+import { useEffect, useState } from 'react';
+import Modal from '@/components/ui/Modal';
+import PortTable from './PortTable';
+import Badge from '@/components/ui/Badge';
+
+export default function ScanResultCard({ scanId, onClose }) {
+  const [scan, setScan] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!scanId) return;
+    let timer;
+
+    async function poll() {
+      try {
+        const res = await fetch(`/api/scans/${scanId}`);
+        const data = await res.json();
+        setScan(data);
+        if (data.status === 'running') timer = setTimeout(poll, 2500);
+      } catch {
+        setError('Failed to fetch scan results');
+      }
+    }
+
+    poll();
+    return () => clearTimeout(timer);
+  }, [scanId]);
+
+  const statusVariant = {
+    running:  'warning',
+    complete: 'success',
+    error:    'danger',
+    pending:  'default',
+  }[scan?.status] || 'default';
+
+  return (
+    <Modal open onClose={onClose} title={`Scan: ${scan?.assetName || '…'}`} wide>
+      {!scan && !error && <div className="text-gray-400 text-sm">Starting scan…</div>}
+      {error  && <div className="text-red-400 text-sm">{error}</div>}
+
+      {scan && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-4 text-sm text-gray-400">
+            <Badge variant={statusVariant}>{scan.status}</Badge>
+            <span>Target: <span className="text-blue-300 font-mono">{scan.target}</span></span>
+            {scan.startedAt && <span>Started: {new Date(scan.startedAt).toLocaleTimeString()}</span>}
+            {scan.completedAt && <span>Done: {new Date(scan.completedAt).toLocaleTimeString()}</span>}
+          </div>
+
+          {scan.status === 'running' && (
+            <div className="flex items-center gap-2 text-yellow-400 text-sm">
+              <span className="animate-spin">⟳</span> Scanning in progress…
+            </div>
+          )}
+
+          {scan.status === 'error' && (
+            <div className="bg-red-900/30 border border-red-700 rounded p-3 text-red-300 text-sm">
+              {scan.error}
+            </div>
+          )}
+
+          {(scan.results || []).map((host, i) => (
+            <div key={i} className="space-y-2">
+              <h3 className="text-sm font-semibold text-gray-200">
+                Host: <span className="text-blue-300 font-mono">{host.ip}</span>
+                {host.hostnames?.length > 0 && (
+                  <span className="text-gray-400 font-normal ml-2">({host.hostnames.join(', ')})</span>
+                )}
+              </h3>
+              <PortTable ports={host.ports} />
+            </div>
+          ))}
+
+          {scan.status === 'complete' && scan.results?.length === 0 && (
+            <p className="text-gray-400 text-sm">No open ports found in the specified range.</p>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+
+// ==================== components/scans/PortTable.jsx ====================
+// filepath: components/scans/PortTable.jsx
+'use client';
+
+import { useState } from 'react';
+import VulnerabilityList from './VulnerabilityList';
+
+export default function PortTable({ ports = [] }) {
+  const [expanded, setExpanded] = useState(null);
+
+  if (!ports.length) return <p className="text-gray-400 text-sm">No open ports.</p>;
+
+  return (
+    <div className="rounded border border-gray-700 overflow-hidden text-sm">
+      <table className="w-full">
+        <thead>
+          <tr className="bg-gray-900 text-gray-400 text-left">
+            {['Port', 'Protocol', 'Service', 'Version', 'CVEs', 'Banner', ''].map((h) => (
+              <th key={h} className="px-3 py-2 text-xs font-medium uppercase tracking-wide">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ports.map((p) => (
+            <>
+              <tr key={p.port} className="border-t border-gray-800 hover:bg-gray-900/40">
+                <td className="px-3 py-2 font-mono font-bold text-blue-300">{p.port}</td>
+                <td className="px-3 py-2 text-gray-400">{p.protocol}</td>
+                <td className="px-3 py-2 text-gray-200">{p.service}</td>
+                <td className="px-3 py-2 text-gray-300 text-xs font-mono">
+                  {[p.product, p.version].filter(Boolean).join(' ') || '—'}
+                </td>
+                <td className="px-3 py-2">
+                  {p.cves?.length > 0 ? (
+                    <span className="text-red-400 font-semibold">{p.cves.length}</span>
+                  ) : (
+                    <span className="text-gray-500">0</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-gray-400 text-xs max-w-[180px] truncate font-mono">
+                  {p.banner || '—'}
+                </td>
+                <td className="px-3 py-2">
+                  {p.cves?.length > 0 && (
+                    <button
+                      className="text-xs text-blue-400 hover:text-blue-300"
+                      onClick={() => setExpanded((x) => (x === p.port ? null : p.port))}
+                    >
+                      {expanded === p.port ? '▲' : '▼'} CVEs
+                    </button>
+                  )}
+                </td>
+              </tr>
+              {expanded === p.port && (
+                <tr key={`${p.port}-vulns`} className="border-t border-gray-800">
+                  <td colSpan={7} className="px-3 py-3 bg-gray-900/60">
+                    <VulnerabilityList cves={p.cves} />
+                  </td>
+                </tr>
+              )}
+            </>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+
+// ==================== components/scans/VulnerabilityList.jsx ====================
+// filepath: components/scans/VulnerabilityList.jsx
+
+import Badge from '@/components/ui/Badge';
+
+const severityVariant = {
+  CRITICAL: 'danger',
+  HIGH:     'danger',
+  MEDIUM:   'warning',
+  LOW:      'default',
+  UNKNOWN:  'default',
+};
+
+export default function VulnerabilityList({ cves = [] }) {
+  if (!cves.length) return null;
+  return (
+    <ul className="space-y-3">
+      {cves.map((cve) => (
+        <li key={cve.id} className="border border-gray-700 rounded p-3 bg-gray-950/60">
+          <div className="flex items-start justify-between gap-2 mb-1">
+            <a
+              href={`https://nvd.nist.gov/vuln/detail/${cve.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-blue-400 hover:underline text-xs font-mono font-semibold"
+            >
+              {cve.id}
+            </a>
+            <div className="flex items-center gap-2 shrink-0">
+              {cve.score && <span className="text-xs text-gray-400">CVSS {cve.score}</span>}
+              <Badge variant={severityVariant[cve.severity] || 'default'}>
+                {cve.severity}
+              </Badge>
+            </div>
+          </div>
+          <p className="text-xs text-gray-400 leading-relaxed line-clamp-3">{cve.description}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}

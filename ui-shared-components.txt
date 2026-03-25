@@ -1,0 +1,230 @@
+// ==================== components/ui/Button.jsx ====================
+// filepath: components/ui/Button.jsx
+
+const VARIANTS = {
+  primary: 'bg-blue-600 hover:bg-blue-500 text-white border-transparent',
+  ghost:   'bg-transparent hover:bg-gray-800 text-gray-300 border-gray-700',
+  danger:  'bg-red-600 hover:bg-red-500 text-white border-transparent',
+};
+
+const SIZES = {
+  sm: 'text-xs px-3 py-1.5',
+  md: 'text-sm px-4 py-2',
+};
+
+export default function Button({
+  children,
+  variant = 'primary',
+  size = 'md',
+  loading = false,
+  className = '',
+  disabled,
+  ...props
+}) {
+  return (
+    <button
+      {...props}
+      disabled={disabled || loading}
+      className={[
+        'inline-flex items-center justify-center gap-2 font-medium rounded border transition-colors',
+        'focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-950',
+        'disabled:opacity-50 disabled:cursor-not-allowed',
+        VARIANTS[variant] || VARIANTS.primary,
+        SIZES[size] || SIZES.md,
+        className,
+      ].join(' ')}
+    >
+      {loading && (
+        <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+      )}
+      {children}
+    </button>
+  );
+}
+
+
+// ==================== components/ui/Input.jsx ====================
+// filepath: components/ui/Input.jsx
+
+export default function Input({
+  label,
+  name,
+  error,
+  className = '',
+  type = 'text',
+  ...props
+}) {
+  return (
+    <div>
+      {label && (
+        <label htmlFor={name} className="block text-xs font-medium text-gray-400 mb-1">
+          {label}
+        </label>
+      )}
+      <input
+        id={name}
+        name={name}
+        type={type}
+        className={[
+          'w-full bg-gray-900 border rounded px-3 py-2 text-sm text-gray-100',
+          'placeholder-gray-600 focus:outline-none focus:ring-1 transition-colors',
+          error
+            ? 'border-red-500 focus:border-red-400 focus:ring-red-400'
+            : 'border-gray-600 focus:border-blue-500 focus:ring-blue-500',
+          className,
+        ].join(' ')}
+        {...props}
+      />
+      {error && <p className="text-red-400 text-xs mt-1">{error}</p>}
+    </div>
+  );
+}
+
+
+// ==================== components/ui/Modal.jsx ====================
+// filepath: components/ui/Modal.jsx
+'use client';
+
+import { useEffect, useRef } from 'react';
+
+export default function Modal({ open, onClose, title, children, wide = false }) {
+  const overlayRef = useRef(null);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  // Trap body scroll
+  useEffect(() => {
+    document.body.style.overflow = open ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70"
+      onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
+    >
+      <div
+        className={[
+          'bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col max-h-[90vh]',
+          wide ? 'w-full max-w-3xl' : 'w-full max-w-lg',
+        ].join(' ')}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800 shrink-0">
+          <h2 className="text-base font-semibold text-gray-100">{title}</h2>
+          <button
+            onClick={onClose}
+            className="text-gray-500 hover:text-gray-100 transition-colors text-xl leading-none"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="overflow-y-auto p-5 flex-1">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+
+// ==================== components/ui/Badge.jsx ====================
+// filepath: components/ui/Badge.jsx
+
+const VARIANTS = {
+  default: 'bg-gray-700 text-gray-300',
+  success: 'bg-green-900/50 text-green-400 border border-green-800',
+  warning: 'bg-yellow-900/50 text-yellow-400 border border-yellow-800',
+  danger:  'bg-red-900/50 text-red-400 border border-red-800',
+  info:    'bg-blue-900/50 text-blue-400 border border-blue-800',
+};
+
+export default function Badge({ children, variant = 'default' }) {
+  return (
+    <span
+      className={[
+        'inline-flex items-center px-2 py-0.5 rounded text-xs font-medium',
+        VARIANTS[variant] || VARIANTS.default,
+      ].join(' ')}
+    >
+      {children}
+    </span>
+  );
+}
+
+
+// ==================== components/shared/ConfirmModal.jsx ====================
+// filepath: components/shared/ConfirmModal.jsx
+
+import Modal from '@/components/ui/Modal';
+import Button from '@/components/ui/Button';
+
+export default function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title = 'Are you sure?',
+  message,
+  confirmLabel = 'Confirm',
+  variant = 'danger',
+  loading = false,
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title}>
+      {message && <p className="text-sm text-gray-300 mb-5">{message}</p>}
+      <div className="flex justify-end gap-3">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant={variant} loading={loading} onClick={onConfirm}>
+          {confirmLabel}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+
+// ==================== components/shared/UnsavedChangesGuard.jsx ====================
+// filepath: components/shared/UnsavedChangesGuard.jsx
+'use client';
+
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+
+/**
+ * Wrap around any form to automatically guard navigation
+ * when the form has unsaved changes.
+ */
+export default function UnsavedChangesGuard({ isDirty, children }) {
+  useUnsavedChanges(isDirty);
+  return <>{children}</>;
+}
+
+
+// ==================== components/shared/ThemeToggle.jsx ====================
+// filepath: components/shared/ThemeToggle.jsx
+'use client';
+
+import { useTheme } from '@/context/ThemeContext';
+
+export default function ThemeToggle() {
+  const { theme, toggleTheme } = useTheme();
+  return (
+    <button
+      onClick={toggleTheme}
+      className="flex items-center gap-2 text-sm text-gray-300 hover:text-gray-100"
+      title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+    >
+      <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
+      <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+    </button>
+  );
+}

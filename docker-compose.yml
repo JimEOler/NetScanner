@@ -1,0 +1,182 @@
+# ==================== Dockerfile ====================
+# filepath: Dockerfile
+
+# Stage 1 — Install deps
+FROM node:20-alpine AS deps
+WORKDIR /app
+RUN npm install -g pnpm@9 --quiet
+COPY package.json pnpm-lock.yaml* ./
+RUN pnpm install --frozen-lockfile
+
+# Stage 2 — Build
+FROM node:20-alpine AS builder
+WORKDIR /app
+RUN npm install -g pnpm@9 --quiet
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+# Dummy build-time secrets so `next build` doesn't error
+ENV SESSION_SECRET=build-time-placeholder-not-real-do-not-use-32ch
+ENV DATA_DIR=/tmp/build-data
+RUN pnpm build
+
+# Stage 3 — Production runner
+FROM node:20-alpine AS runner
+LABEL org.opencontainers.image.title="Network Vulnerability Scanner"
+LABEL org.opencontainers.image.vendor="Stratix Corporation"
+
+# nmap + su-exec (lightweight gosu for PUID/PGID remapping)
+RUN apk add --no-cache nmap nmap-scripts su-exec shadow && \
+    rm -rf /var/cache/apk/*
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+ENV DATA_DIR=/data
+ENV HOSTNAME=0.0.0.0
+
+# Create app user — entrypoint will remap UID/GID to match host
+RUN groupadd -r -g 1001 nvs && useradd -r -u 1001 -g nvs -s /sbin/nologin nvs
+
+# Copy standalone Next.js build
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nvs:nvs /app/.next/standalone ./
+COPY --from=builder --chown=nvs:nvs /app/.next/static ./.next/static
+
+# Persistent data volume
+RUN mkdir -p /data && chown nvs:nvs /data
+VOLUME ["/data"]
+
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+
+EXPOSE 3000
+ENTRYPOINT ["/entrypoint.sh"]
+
+
+# ==================== entrypoint.sh ====================
+# filepath: entrypoint.sh
+# (save as a separate file alongside Dockerfile)
+#
+#!/bin/sh
+set -e
+PUID=${PUID:-1001}
+PGID=${PGID:-1001}
+printf '\n%.0s' {1..1}
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  Network Vulnerability Scanner  v0.1.0"
+echo "  UID: ${PUID}   GID: ${PGID}"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+if [ -z "$SESSION_SECRET" ] || [ "$(echo -n "$SESSION_SECRET" | wc -c)" -lt 32 ]; then
+  echo "ERROR: SESSION_SECRET must be at least 32 characters."
+  echo "  Generate one: node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\""
+  exit 1
+fi
+if [ "$PUID" != "0" ]; then
+  groupmod -o -g "${PGID}" nvs  2>/dev/null || true
+  usermod  -o -u "${PUID}" nvs  2>/dev/null || true
+  mkdir -p /data
+  chown -R nvs:nvs /data
+  echo "Starting server as UID=${PUID} GID=${PGID}..."
+  exec su-exec nvs node server.js
+else
+  mkdir -p /data
+  echo "Starting server as root (PUID=0)..."
+  exec node server.js
+fi
+
+
+# ==================== docker-compose.yml ====================
+# filepath: docker-compose.yml
+#
+version: '3.8'
+services:
+  nvs:
+    image: ${DOCKERHUB_USERNAME:-yourusername}/network-vuln-scanner:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: network-vuln-scanner
+    restart: unless-stopped
+    ports:
+      - "${NVS_PORT:-3000}:3000"
+    volumes:
+      # Unraid: change left side to /mnt/user/appdata/nvs
+      - ./data:/data
+    environment:
+      PUID: ${PUID:-99}           # Unraid default nobody=99
+      PGID: ${PGID:-100}          # Unraid default users=100
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env (min 32 chars)}
+      DATA_DIR: /data
+      NODE_ENV: production
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      NMAP_PATH: ${NMAP_PATH:-nmap}
+      PORT: 3000
+    cap_add:
+      - NET_RAW    # Required for nmap SYN scans
+      - NET_ADMIN
+    networks:
+      - nvs-net
+networks:
+  nvs-net:
+    driver: bridge
+
+
+# ==================== .dockerignore ====================
+# filepath: .dockerignore
+#
+.git
+.gitignore
+.env.local
+.env.*.local
+node_modules
+.next
+data/
+coverage/
+*.log
+.jest-cache
+README.md
+CHANGELOG.md
+contributing.md
+deployment.md
+roadmap.md
+security.md
+architecture.md
+
+
+# ==================== .env.example ====================
+# filepath: .env.example
+#
+# ─────────────────────────────────────────────────────────
+# Network Vulnerability Scanner — Environment Variables
+# Copy to .env.local for local dev.
+# In Docker: pass as environment variables or use a .env file.
+# ─────────────────────────────────────────────────────────
+
+# REQUIRED — cryptographically random, min 32 chars
+# Generate: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+SESSION_SECRET=replace_with_random_min_32_char_string_here_now
+
+# REQUIRED — absolute path to persistent flat-file data dir
+DATA_DIR=/data
+
+# REQUIRED
+NODE_ENV=production
+
+# OPTIONAL — increases NVD API rate limits significantly
+# Register at: https://nvd.nist.gov/developers/request-an-api-key
+NVD_API_KEY=
+
+# OPTIONAL — override if nmap is not on PATH
+NMAP_PATH=
+
+# OPTIONAL
+EXPLOIT_DB_BASE_URL=https://www.exploit-db.com
+
+# OPTIONAL — Next.js listen port (default 3000)
+PORT=3000
+
+# Docker / Unraid UID+GID mapping
+PUID=99
+PGID=100

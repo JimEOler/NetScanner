@@ -1,0 +1,61 @@
+Looking at your docs, I'm building the full app across 10 artifacts — infrastructure, config, libs, scanner/scheduler, app shell, auth, dashboard, feature components, UI components, and API routes. Each file is clearly marked with its path. Let's go.Here's a full summary of everything built and how to get it running.
+
+---
+
+## What was built — 10 artifacts
+
+| # | Artifact | Contents |
+|---|---|---|
+| 1 | **Docker Infrastructure** | Dockerfile (multi-stage), docker-compose.yml, entrypoint.sh (PUID/PGID), .dockerignore, .env.example |
+| 2 | **Project Config** | package.json, next.config.mjs, postcss.config.mjs, jsconfig.json, .prettierrc, jest.config.js |
+| 3 | **Core Libraries** | lib/auth (session, password, firstRun), lib/storage (all stores + audit log), lib/validation (Zod schemas) |
+| 4 | **Scanner + Scheduler** | nmapRunner (XML parser), bannerGrabber (net/tls), exploitLookup (NVD + Exploit-DB), scanPipeline, cronRunner, instrumentation.js |
+| 5 | **App Shell** | middleware.js, globals.css (Tailwind v4), root layout/page, ThemeContext, AuthContext, hooks |
+| 6 | **Auth UI** | Login/Setup pages + LoginForm, SetupForm, ChangePasswordForm |
+| 7 | **Dashboard** | Dashboard layout (SSR session check), Assets/Schedule pages, Sidebar, TabNav, GearMenu |
+| 8 | **Feature Components** | AssetTable/Form/Delete, ScheduleTable/Form/AssetSelector, ScanResultCard/PortTable/VulnerabilityList |
+| 9 | **UI + Shared** | Button, Input, Modal, Badge, ConfirmModal, UnsavedChangesGuard, ThemeToggle |
+| 10 | **API Routes** | All handlers — auth (login/logout/change-pw), setup, assets CRUD, schedules CRUD, scans (trigger + poll), health |
+
+---
+
+## Build and push to DockerHub
+
+```bash
+# 1 — Generate a session secret
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+
+# 2 — Create .env for compose
+cp .env.example .env
+# Edit .env: set SESSION_SECRET + NVD_API_KEY
+
+# 3 — Build and push
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t yourusername/network-vuln-scanner:latest \
+  --push .
+```
+
+## Unraid deployment
+
+In Unraid → Community Applications → Add Container (manual):
+
+- **Repository**: `yourusername/network-vuln-scanner:latest`
+- **Port**: `3000` → `3000`
+- **Volume**: `/mnt/user/appdata/nvs` → `/data`
+- **Environment variables**:
+  - `SESSION_SECRET` = your 48-char hex string
+  - `DATA_DIR` = `/data`
+  - `PUID` = `99`, `PGID` = `100` (Unraid nobody/users)
+  - `NVD_API_KEY` = your NVD key
+- **Extra Parameters**: `--cap-add=NET_RAW --cap-add=NET_ADMIN`
+
+First launch hits `/setup` automatically. Everything persists under `/mnt/user/appdata/nvs` on your array.
+
+## Key design decisions
+
+- **`bcryptjs`** instead of `bcrypt` — avoids native module compilation in Alpine, identical API
+- **`output: 'standalone'`** in next.config.mjs — produces a self-contained `server.js`, no `node_modules` needed in the runtime image
+- **`instrumentation.js`** — Next.js 15 stable hook, fires `initCronRunner()` once on server start without needing a custom server
+- **Scan pipeline** is fire-and-forget — `POST /api/scans` returns a `scanId` immediately, client polls `GET /api/scans/[scanId]` every 2.5s until `status !== 'running'`
+- **PUID/PGID** remapping via `su-exec` in `entrypoint.sh` — standard Unraid pattern for file ownership on host volumes

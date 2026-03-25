@@ -1,0 +1,233 @@
+// ==================== app/(auth)/login/page.jsx ====================
+// filepath: app/(auth)/login/page.jsx
+
+import LoginForm from '@/components/auth/LoginForm';
+
+export const metadata = { title: 'Login — NVS' };
+
+export default function LoginPage() {
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-gray-950">
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-8">
+          <div className="text-3xl mb-2">🔍</div>
+          <h1 className="text-xl font-semibold text-gray-100">Network Vulnerability Scanner</h1>
+          <p className="text-sm text-gray-400 mt-1">Stratix — Internal Tool</p>
+        </div>
+        <LoginForm />
+      </div>
+    </main>
+  );
+}
+
+
+// ==================== app/(auth)/setup/page.jsx ====================
+// filepath: app/(auth)/setup/page.jsx
+
+import { redirect } from 'next/navigation';
+import { checkFirstRun } from '@/lib/auth/firstRun';
+import SetupForm from '@/components/auth/SetupForm';
+
+export const metadata = { title: 'Initial Setup — NVS' };
+
+export default function SetupPage() {
+  if (!checkFirstRun()) redirect('/login');
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-gray-950">
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-8">
+          <div className="text-3xl mb-2">⚙️</div>
+          <h1 className="text-xl font-semibold text-gray-100">First-Run Setup</h1>
+          <p className="text-sm text-gray-400 mt-1">Create your admin account to get started</p>
+        </div>
+        <SetupForm />
+      </div>
+    </main>
+  );
+}
+
+
+// ==================== components/auth/LoginForm.jsx ====================
+// filepath: components/auth/LoginForm.jsx
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+export default function LoginForm() {
+  const router = useRouter();
+  const [fields, setFields] = useState({ username: '', password: '' });
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handle = (e) => setFields((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  async function submit(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fields),
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.error || 'Login failed'); return; }
+      router.push('/assets');
+      router.refresh();
+    } catch {
+      setError('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="bg-gray-900 border border-gray-700 rounded-lg p-6 space-y-4">
+      {error && (
+        <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-3 py-2 rounded">
+          {error}
+        </div>
+      )}
+      <Input label="Username" name="username" autoComplete="username" value={fields.username} onChange={handle} required />
+      <Input label="Password" name="password" type="password" autoComplete="current-password" value={fields.password} onChange={handle} required />
+      <Button type="submit" loading={loading} className="w-full">Sign In</Button>
+    </form>
+  );
+}
+
+
+// ==================== components/auth/SetupForm.jsx ====================
+// filepath: components/auth/SetupForm.jsx
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+export default function SetupForm() {
+  const router = useRouter();
+  const [fields, setFields] = useState({ username: '', password: '', confirm: '' });
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const handle = (e) => setFields((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  function validate() {
+    const errs = {};
+    if (!fields.username.trim()) errs.username = 'Username is required';
+    if (fields.username.includes(' ')) errs.username = 'No spaces allowed';
+    if (fields.password.length < 8) errs.password = 'Minimum 8 characters';
+    if (fields.password !== fields.confirm) errs.confirm = 'Passwords do not match';
+    return errs;
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    const errs = validate();
+    if (Object.keys(errs).length) { setErrors(errs); return; }
+    setErrors({});
+    setLoading(true);
+    try {
+      const res = await fetch('/api/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: fields.username, password: fields.password }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setErrors({ form: data.error || 'Setup failed' }); return; }
+      router.push('/login');
+    } catch {
+      setErrors({ form: 'Network error.' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="bg-gray-900 border border-gray-700 rounded-lg p-6 space-y-4">
+      {errors.form && (
+        <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-3 py-2 rounded">
+          {errors.form}
+        </div>
+      )}
+      <Input label="Username" name="username" value={fields.username} onChange={handle} error={errors.username} required />
+      <Input label="Password" name="password" type="password" value={fields.password} onChange={handle} error={errors.password} required />
+      <Input label="Confirm Password" name="confirm" type="password" value={fields.confirm} onChange={handle} error={errors.confirm} required />
+      <Button type="submit" loading={loading} className="w-full">Create Account</Button>
+    </form>
+  );
+}
+
+
+// ==================== components/auth/ChangePasswordForm.jsx ====================
+// filepath: components/auth/ChangePasswordForm.jsx
+'use client';
+
+import { useState } from 'react';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+export default function ChangePasswordForm({ onSuccess }) {
+  const [fields, setFields] = useState({ current: '', next: '', confirm: '' });
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+
+  const handle = (e) => setFields((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  function validate() {
+    const errs = {};
+    if (!fields.current) errs.current = 'Current password required';
+    if (fields.next.length < 8) errs.next = 'Minimum 8 characters';
+    if (fields.next !== fields.confirm) errs.confirm = 'Passwords do not match';
+    return errs;
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    const errs = validate();
+    if (Object.keys(errs).length) { setErrors(errs); return; }
+    setErrors({});
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: fields.current, newPassword: fields.next }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setErrors({ current: data.error }); return; }
+      setSuccess(true);
+      setFields({ current: '', next: '', confirm: '' });
+      onSuccess?.();
+    } catch {
+      setErrors({ form: 'Network error.' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      {success && (
+        <div className="bg-green-900/40 border border-green-700 text-green-300 text-sm px-3 py-2 rounded">
+          Password changed successfully.
+        </div>
+      )}
+      {errors.form && (
+        <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-3 py-2 rounded">
+          {errors.form}
+        </div>
+      )}
+      <Input label="Current Password" name="current" type="password" value={fields.current} onChange={handle} error={errors.current} />
+      <Input label="New Password" name="next" type="password" value={fields.next} onChange={handle} error={errors.next} />
+      <Input label="Confirm New Password" name="confirm" type="password" value={fields.confirm} onChange={handle} error={errors.confirm} />
+      <Button type="submit" loading={loading}>Update Password</Button>
+    </form>
+  );
+}
